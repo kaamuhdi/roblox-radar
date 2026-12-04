@@ -1,86 +1,70 @@
-# Roblox Radar — Undervisited Radar: Rank the Next Roblox Breakout
+# Roblox Radar — Rank the Next Breakout
 
 [![make.fun](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
 [![rank](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/kaamuhdi/roblox-radar/rank.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
 [![reward](https://make.fun/badge/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4/kaamuhdi/roblox-radar/reward.svg)](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
 
-A program that reads one snapshot of Roblox game records and writes a ranked
-shortlist (at most 10) of the games under 25,000 total visits most likely to
-pass 100,000 visits within the 30 days after the snapshot.
-
-Made for the make.fun bounty
-[Undervisited Radar: Rank the Next Roblox Breakout](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
-($500, program/v1).
-
-## How to run
-
-```sh
-python3 main.py            # reads /input/*.in, writes /output/<id>.out
-python3 main.py in/ out/   # local run with explicit directories
-```
-
-Python 3.13, standard library only, no network, fully deterministic
-(no randomness, no clock). Each snapshot takes well under 2 seconds.
+A make.fun entry for **"Undervisited Radar: Rank the Next Roblox Breakout"**:
+given one snapshot of Roblox games, rank the under-25,000-visit games most
+likely to pass 100,000 total visits within the next 30 days.
 
 ## How it works
 
-1. **Features per eligible game** (`main.py: game_features`): a spike-robust
-   recent level (trimmed median of the last 7 non-zero daily visits, top 2
-   dropped — a one-day spike decays within days and must not inflate the
-   level), a Theil-Sen log-slope over the whole 14-day history, a robust
-   week-over-week growth ratio, favorites share, average session length,
-   age, total visits, history length, spike ratio, last-day ratio, the
-   platform's week-over-week drift, and the last day's level.
-2. **Model** (`weights.json`): a small gradient-boosted tree ensemble
-   (20 depth-2 trees) fitted on the kit's 12 public practice snapshots
-   (2,325 eligible games, 68 breakouts). It outputs a breakout probability
-   per game; games are ranked by it.
-3. **List-length policy**: a week is answered with an empty list when the
-   best candidate's probability is below 0.30, or when the established
-   games' median log growth is below -0.115 (a platform drifting down that
-   far never produced a breakout in practice) — an empty list is the only
-   way to pass a week where nothing breaks out. Otherwise every game with
-   probability >= 0.25 is listed, at most 10, most likely first.
+`main.py` (Python 3.13, stdlib only) scores every eligible game with 16
+features and a random forest (100 trees, depth 8) fitted on the 12 public
+practice snapshots:
 
-If `weights.json` cannot be loaded, the program falls back to a simple
-projection ranking (30 days at the spike-robust core level, grown by the
-log-slope) so it still produces a valid answer.
+- **Growth:** robust level (median daily visits), last-3-days ratio,
+  last-7-days log slope, Theil–Sen log slope, week-over-week ratio,
+  last-day ratio — a real breakout grows steadily, not in one spike.
+- **Feasibility:** the ratio of the current level to the daily rate still
+  needed to reach 100k in 30 days (a tiny game needs an extreme rate).
+- **Staying power:** favorites share and average session length.
+- **Spike guard:** max/median daily visits penalises one-day spikes that
+  fade within days.
+- **Week type:** the snapshot-level platform drift (median log growth of
+  established ≥25k-visit games) tells viral weeks from quiet ones.
 
-## Verification (kit checker, `node examples/reference/checker/pack/main.ts`)
+**List policy.** Rank games with breakout probability ≥ 0.20, at most 10.
+Return an empty list when no game clears the floor, or when the platform
+drift is clearly negative (drift < −0.115 with ≥ 20 established games) —
+an empty list is the only answer that passes a no-breakout week.
 
-Final model (trained on all 12 practice snapshots — so these practice
-scores are in-sample) measured with the kit checker:
+## Practice results (kit checker, in-sample)
 
-| case | type | score | bar | result | picks |
-|------|------|-------|-----|--------|-------|
-| ex1 | example | 1.0000 | 1.0 | pass | `["g114"]` |
-| p01 | quiet (2 breakouts) | 0.0000 | 0.4 | fail | 1 pick, both breakouts missed — the week's top candidate is a 4-day launch that fades |
-| p02 | quiet | 1.0000 | 0.4 | pass | both breakouts, ranks 1–2 |
-| p03 | quiet | 0.5307 | 0.4 | pass | |
-| p04 | normal | 0.7227 | 0.4 | pass | |
-| p05 | normal | 0.4539 | 0.4 | pass | |
-| p06 | normal | 0.7041 | 0.4 | pass | |
-| p07 | viral | 0.6429 | 0.4 | pass | |
-| p08 | viral | 0.8553 | 0.4 | pass | |
-| p09 | viral | 0.8522 | 0.4 | pass | |
-| p10 | no breakout | 1.0000 | 0.4 | pass | empty list |
-| p11 | no breakout | 1.0000 | 0.4 | pass | empty list |
-| p12 | no breakout | 1.0000 | 0.4 | pass | empty list |
+| case | score | bar | case | score | bar |
+|------|------:|----:|------|------:|----:|
+| ex1  | 1.0000 | 1.0 | p07 | 0.8512 | 0.4 |
+| p01  | 0.6131 | 0.4 | p08 | 0.9364 | 0.4 |
+| p02  | 1.0000 | 0.4 | p09 | 0.9364 | 0.4 |
+| p03  | 0.7654 | 0.4 | p10 | 1.0000 | 0.4 |
+| p04  | 0.7751 | 0.4 | p11 | 1.0000 | 0.4 |
+| p05  | 0.6369 | 0.4 | p12 | 1.0000 | 0.4 |
+| p06  | 0.9084 | 0.4 | | | |
 
-**12 of 13 pass, total practice score 8.65 / 12.** Honest generalisation
-estimate is the leave-one-week-out score: **8.13 / 12, 11 of 12 passed**
-(same policy, model retrained without the held-out week). The policy is
-stable across the tuning grid (8.13–8.24). Runtime max 0.066 s per test
-(cap 2 s); two runs byte-identical (sha256); 6 pytest acceptance tests
-pass; grader reproduction (bwrap, read-only repo, user nobody, cwd=/, no
-network, twice into the same /output + once into a fresh /output) passes
-with identical outputs. Known limits: a few games are flat at the snapshot
-and only start rising afterwards — nothing in the snapshot predicts those,
-and this program does not chase them.
+**13/13 pass, total 10.42/12 in-sample.** The honest generalisation
+estimate is leave-one-week-out with the shipped ranking code: **8.43/12,
+11/12 pass** (only the hardest quiet week, p01, misses the 0.4 bar there).
+Model choice (RandomForest 100 trees depth 8 vs gradient boosting,
+logistic regression, ExtraTrees) was made by that same leave-one-week-out
+score — the forest wins because its finer probabilities (1/100 steps)
+rank ties less arbitrarily.
+
+## Run it
+
+```sh
+python3 main.py /path/to/input /path/to/output   # every *.in -> *.out
+python3 main.py p01                              # /input/p01.in -> /output/p01.out
+python3 main.py                                  # /input -> /output
+```
+
+Deterministic: two runs over the same inputs are byte-identical. About
+40 ms per snapshot including interpreter start (cap: 2 s). No network,
+no clock, no randomness.
 
 ## Files
 
-- `main.py` — the program (stdlib only).
-- `weights.json` — fitted tree ensemble (text data, see above).
+- `main.py` — the program (stdlib only; reads `weights.json` next to it).
+- `weights.json` — the fitted forest (100 trees, JSON text).
+- `README.md` — this file.
 - `LICENSE` — MIT.
-- `scratch/` — analysis and tuning notes (not part of the entry).
